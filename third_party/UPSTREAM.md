@@ -87,7 +87,7 @@ Then rebuild, run `ctest`, and update the table above.
 | | |
 |---|---|
 | lazy-orm-cpp | https://github.com/Lazy-ORM/lazy-orm-cpp at `third_party/lazy-orm-cpp` |
-| Pinned | `v1.2.0` (`3248d6ac6d2e914a6ff786f1ecbd1f99b944a77f`) |
+| Pinned | `7e7cde9c9648fc1d31eb71b72e0028988bc6c212` |
 | lazy-variant | lazy-orm-cpp's submodule `lazy-variant` (`4a9fca85aca9eb01adadf8e6ef0d33d189024854`) |
 | License | MIT, `lazy-orm-cpp/LICENSE` and `lazy-orm-cpp/lazy-variant/LICENSE` |
 | Local changes | none in Oven; see below |
@@ -101,8 +101,7 @@ lazy-orm-cpp's `.gitmodules` (`https://github.com/mmjvox/lazy-variant`).
 The integration belongs to lazy-orm-cpp (`LAZYORM_WITH_OVEN`, off by default);
 Oven turns it on and builds both. Oven carries no patch for it.
 
-**The pin above must be moved** to the first lazy-orm-cpp commit that contains
-the integration: `v1.2.0` does not, and configuring against it fails.
+To update:
 
 ```bash
 git -C third_party/lazy-orm-cpp fetch

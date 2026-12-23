@@ -24,7 +24,7 @@ function(oven_add_lazyorm)
         if(NOT integration)
             message(FATAL_ERROR
                 "The checked-out third_party/lazy-orm-cpp has no Oven integration "
-                "(LAZYORM_WITH_OVEN). Check out a revision that has it; see third_party/UPSTREAM.md.")
+                "(LAZYORM_WITH_OVEN). Run `git submodule update --init --recursive`.")
         endif()
         if(BUILD_SHARED_LIBS)
             message(FATAL_ERROR

@@ -7,6 +7,8 @@
 
 // lazy-orm-cpp query model (private dependency of Oven).
 #include "JoinMariadb.h"
+#include "JoinPostgre.h"
+#include "JoinSqlite.h"
 #include "LazyOrm.h"
 #include "MariadbLazy.h"
 #include "PostgreLazy.h"
@@ -72,6 +74,30 @@ PreparedQuery finish(Route route,
     return prepared;
 }
 
+template <class Join>
+PreparedQuery prepareJoin(const Join &query, Dbms dbms, const oven::detail::Topology &topology)
+{
+    // JoinAbstract offers mutable access only, so inspect a copy. The copy
+    // also receives the physical table names.
+    Join copy(query);
+    auto &primary = copy[::LazyOrm::Primary];
+    auto &joined = copy[::LazyOrm::Joins];
+
+    std::vector<std::string> tables;
+    tables.reserve(joined.size() + 1);
+    tables.push_back(primary.tableName());
+    for (const auto &entry : joined)
+        tables.push_back(entry.joinedOne.tableName());
+
+    Route route = topology.router.resolve(tables, dbms);
+
+    primary.setTableName(route.tables[0].qualifiedName());
+    for (std::size_t i = 0; i < joined.size(); ++i)
+        joined[i].joinedOne.setTableName(route.tables[i + 1].qualifiedName());
+
+    return finish(std::move(route), topology, copy.buildParameterized());
+}
+
 }  // namespace
 
 std::optional<Dbms> explicitDbms(const ::LazyOrm::AbstractLazy &query)
@@ -130,30 +156,14 @@ PreparedQuery prepare(const ::LazyOrm::AbstractLazy &query, const oven::detail::
 
 PreparedQuery prepare(const ::LazyOrm::JoinAbstract &query, const oven::detail::Topology &topology)
 {
-    auto *mariadb = dynamic_cast<const ::LazyOrm::JoinMariadb *>(&query);
-    if (!mariadb)
-        throw Error(ErrorCode::InvalidQuery,
-                    std::string("unsupported LazyOrm join type '") + typeid(query).name() + "'");
-
-    // JoinAbstract offers mutable access only, so inspect a copy. The copy
-    // also receives the physical table names.
-    ::LazyOrm::JoinMariadb copy(*mariadb);
-    auto &primary = copy[::LazyOrm::Primary];
-    auto &joined = copy[::LazyOrm::Joins];
-
-    std::vector<std::string> tables;
-    tables.reserve(joined.size() + 1);
-    tables.push_back(primary.tableName());
-    for (const auto &entry : joined)
-        tables.push_back(entry.joinedOne.tableName());
-
-    Route route = topology.router.resolve(tables, Dbms::MariaDB);
-
-    primary.setTableName(route.tables[0].qualifiedName());
-    for (std::size_t i = 0; i < joined.size(); ++i)
-        joined[i].joinedOne.setTableName(route.tables[i + 1].qualifiedName());
-
-    return finish(std::move(route), topology, copy.buildParameterized());
+    if (auto *mariadb = dynamic_cast<const ::LazyOrm::JoinMariadb *>(&query))
+        return prepareJoin(*mariadb, Dbms::MariaDB, topology);
+    if (auto *postgres = dynamic_cast<const ::LazyOrm::JoinPostgre *>(&query))
+        return prepareJoin(*postgres, Dbms::PostgreSQL, topology);
+    if (auto *sqlite = dynamic_cast<const ::LazyOrm::JoinSqlite *>(&query))
+        return prepareJoin(*sqlite, Dbms::SQLite, topology);
+    throw Error(ErrorCode::InvalidQuery,
+                std::string("unsupported LazyOrm join type '") + typeid(query).name() + "'");
 }
 
 }  // namespace detail

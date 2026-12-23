@@ -107,7 +107,7 @@ gains an `explicit X(const oven::OvenContext&)` constructor. Oven receives the
 query object itself and:
 
 1. takes the DBMS from its dynamic type (`MariadbLazy`, `PostgreLazy`,
-   `SqliteLazy`, `JoinMariadb`; generic `LazyOrm` takes the routed DBMS);
+   `SqliteLazy`, `JoinMariadb`, `JoinPostgre`, `JoinSqlite`; generic `LazyOrm` takes the routed DBMS);
 2. routes the logical table(s); a DBMS conflict or cross-database join is an
    error, never a conversion;
 3. asks LazyOrm for the parameterized SQL of that dialect, on a copy with the
@@ -121,9 +121,6 @@ runnable again just before its callback, and may be destroyed while running.
 Requires CMake ≥ 3.20, a C++20 compiler (lazy-variant's `Result.h` uses
 concepts; Oven's core/router/config/Redis headers stay C++17-compatible),
 jsoncpp, hiredis and the client libraries of enabled drivers.
-
-The pinned lazy-orm-cpp revision must contain the Oven integration; see
-`third_party/UPSTREAM.md`.
 
 ```bash
 git clone --recurse-submodules https://github.com/Lazy-ORM/lazy-orm-oven.git
@@ -155,7 +152,6 @@ and coroutine) including joins and raw queries, SQL transactions
 
 Not yet: `BULK_UPDATE` and `LazyTransaction` execution (multi-statement SQL is
 rejected with `InvalidQuery`), typed result values (Oven does not use upstream
-column types; values are exact text/bytes), Redis coroutine transactions,
-non-MariaDB join types (lazy-orm-cpp only has `JoinMariadb`).
+column types; values are exact text/bytes), Redis coroutine transactions.
 
 After `cmake --install`, consumers use `find_package(lazyorm CONFIG REQUIRED)`.
