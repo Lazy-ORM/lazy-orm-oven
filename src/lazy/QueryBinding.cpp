@@ -30,7 +30,7 @@ void submitQuery(const OvenContext &context,
 
     // 4. Inspection, routing, database selection, SQL generation by LazyOrm.
     auto prepared = lazy::detail::prepare(query, *runtime->topology());
-    sql::detail::ExecutionEngine::validate(prepared.statement);
+    sql::detail::ExecutionEngine::validate(prepared.statement, prepared.route.dbms);
 
     // 5. Hand over to the engine; from here on the callback owns the outcome.
     auto &client = prepared.database->client();

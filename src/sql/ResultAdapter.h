@@ -1,5 +1,6 @@
 #pragma once
 
+#include <oven/Dbms.h>
 #include <oven/Error.h>
 
 #include "Result.h"
@@ -24,17 +25,18 @@ namespace detail {
 /// field) and can be moved to any thread.
 ///
 ///  - Column names are shared by all rows (one shared_ptr<vector<string>>).
-///  - SQL NULL becomes std::monostate, distinct from the empty string.
-///  - Every non-NULL value is the exact byte string delivered by the driver
-///    (PostgreSQL bytea is decoded to raw bytes by the upstream field
-///    accessor; MariaDB/SQLite blobs are raw already). The upstream public
-///    API exposes no column type metadata, so values are not re-typed:
-///    64-bit integers and decimals keep every digit; typed access goes
-///    through DbVariant's toLongLong()/toULongLong()/toLongDouble()/toBlob().
+///  - SQL NULL becomes std::monostate, distinct from the empty string and the
+///    empty blob.
+///  - Typing is per driver, from column metadata only: MariaDB from
+///    Field::sqlType()/nativeTypeName(); PostgreSQL only distinguishes bytea
+///    (upstream exposes no other column type); SQLite nothing. The mapping and its limits are documented on
+///    oven::sql::Database.
+///  - A value that does not parse as its column's type is kept as the text
+///    the driver delivered.
 ///  - queryState: QuerySuccess for every successful statement (see the .cpp
 ///    for why NoResultQuery is not used); affectedRows() and insertId() are
 ///    copied. Upstream SQLite reports no column names for empty results.
-LazyOrm::Result toLazyResult(const drogon::orm::Result &result);
+LazyOrm::Result toLazyResult(const drogon::orm::Result &result, Dbms dbms);
 
 /// A Result in QueryFailed state whose errorMessage() is
 /// "[<ErrorCode>] <message>" (see oven::sql::failureCode).

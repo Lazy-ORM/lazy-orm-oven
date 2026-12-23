@@ -39,9 +39,22 @@ std::string decimal(long double value)
     return buffer;
 }
 
+/// Upstream passes an empty vector's data(), which may be null and is then
+/// stored as SQL NULL; hand it a non-null pointer of length 0 instead.
+void bindEmptyBlob(drogon::orm::internal::SqlBinder &binder, Dbms dbms)
+{
+    static const char nothing = 0;
+    int format = 1;  // PostgreSQL: binary
+    if (dbms == Dbms::MariaDB)
+        format = drogon::orm::internal::MySqlString;
+    else if (dbms == Dbms::SQLite)
+        format = drogon::orm::Sqlite3TypeBlob;
+    binder << drogon::orm::RawParameter{nullptr, &nothing, 0, format};
+}
+
 }  // namespace
 
-void checkBindable(const std::vector<LazyOrm::DbVariant> &parameters)
+void checkBindable(const std::vector<LazyOrm::DbVariant> &parameters, Dbms dbms)
 {
     for (std::size_t i = 0; i < parameters.size(); ++i)
     {
@@ -49,6 +62,12 @@ void checkBindable(const std::vector<LazyOrm::DbVariant> &parameters)
             throw Error(ErrorCode::InvalidQuery,
                         "parameter " + std::to_string(i + 1) +
                             " is a value list; lists must be expanded into individual parameters");
+        const auto *text = std::get_if<std::string>(
+            &static_cast<const LazyOrm::DbVariant::Base &>(parameters[i]));
+        if (text && dbms != Dbms::MariaDB && text->find('\0') != std::string::npos)
+            throw Error(ErrorCode::InvalidQuery,
+                        "parameter " + std::to_string(i + 1) + " is a string containing NUL bytes, which " +
+                            toString(dbms) + " would cut off; bind it as a blob");
     }
 }
 
@@ -97,6 +116,11 @@ void bindParameter(drogon::orm::internal::SqlBinder &binder, const LazyOrm::DbVa
                     binder << flag;
             },
             [&](const LazyOrm::BlobType &blob) {
+                if (blob.empty())
+                {
+                    bindEmptyBlob(binder, dbms);
+                    return;
+                }
                 std::vector<char> bytes(blob.size());
                 for (std::size_t i = 0; i < blob.size(); ++i)
                     bytes[i] = static_cast<char>(blob[i]);

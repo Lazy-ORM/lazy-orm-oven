@@ -155,7 +155,7 @@ TEST_CASE("database errors are delivered in the Result", "[sql][sqlite][errors]"
         CHECK(e.code() == ErrorCode::InvalidQuery);
     }
     CHECK_FALSE(called);
-    CHECK(f.oven.activeOperations() == 0);
+    CHECK(oven_test::waitUntil([&] { return f.oven.activeOperations() == 0; }));
 }
 
 TEST_CASE("coroutine execution", "[sql][sqlite][coroutine]")
@@ -272,4 +272,34 @@ TEST_CASE("result types are preserved across SQLite queries", "[sql][sqlite][typ
     CHECK(std::get<std::string>(row["b"]).size() == expectedBlob.size());
 
     CHECK(std::holds_alternative<std::monostate>(row["n"]));
+}
+
+TEST_CASE("SQLite: empty and NUL-containing values", "[sql][sqlite][types]")
+{
+    Fixture f;
+    const std::uint64_t big = std::numeric_limits<std::uint64_t>::max();
+    REQUIRE(f.db.executeSync({"INSERT INTO t (s, b, n) VALUES (?, ?, ?)",
+                              {DbVariant(std::string()), DbVariant(LazyOrm::BlobType{}), DbVariant(big)}})
+                .queryState() == LazyOrm::QuerySuccess);
+    auto rows = f.db.executeSync({"SELECT typeof(s) AS ts, typeof(b) AS tb, b, i, n FROM t", {}});
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0]["ts"].toString() == "text");
+    CHECK(rows[0]["tb"].toString() == "blob");  // an empty blob is not NULL
+    CHECK(rows[0]["b"].index() == 1);
+    CHECK(rows[0]["b"].toString().empty());
+    CHECK(rows[0]["i"].index() == 0);
+    CHECK(rows[0]["n"].toString() == std::to_string(big));
+
+    // Upstream would cut the text at the first NUL, so it is refused.
+    try
+    {
+        f.db.execute({"INSERT INTO t (s) VALUES (?)", {DbVariant(std::string("a\0b", 3))}},
+                     [](LazyOrm::Result) {});
+        FAIL("expected InvalidQuery");
+    }
+    catch (const Error &e)
+    {
+        CHECK(e.code() == ErrorCode::InvalidQuery);
+    }
+    CHECK(oven_test::waitUntil([&] { return f.oven.activeOperations() == 0; }));
 }

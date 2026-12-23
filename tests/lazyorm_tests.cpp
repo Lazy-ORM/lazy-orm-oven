@@ -152,7 +152,7 @@ TEST_CASE("DBMS-specific query types are respected, never converted", "[lazyorm]
     postgres << "name";
     CHECK(codeOf([&] { postgres.run([&](LazyOrm::Result) { called = true; }); }) == ErrorCode::DbmsMismatch);
     CHECK_FALSE(called);
-    CHECK(f.oven.activeOperations() == 0);
+    CHECK(oven_test::waitUntil([&] { return f.oven.activeOperations() == 0; }));
 }
 
 TEST_CASE("routing errors are reported synchronously", "[lazyorm][routing]")

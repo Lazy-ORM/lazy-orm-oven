@@ -10,7 +10,11 @@ endif()
 include(Catch)
 
 function(oven_add_test name)
-    cmake_parse_arguments(ARG "" "" "SOURCES;LIBS" ${ARGN})
+    cmake_parse_arguments(ARG "" "RESOURCE_LOCK" "SOURCES;LIBS" ${ARGN})
+    set(lock)
+    if(ARG_RESOURCE_LOCK)
+        set(lock RESOURCE_LOCK ${ARG_RESOURCE_LOCK})
+    endif()
     add_executable(${name} ${ARG_SOURCES})
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(${name} PRIVATE lazy-orm-oven Catch2::Catch2WithMain ${ARG_LIBS})
@@ -20,7 +24,7 @@ function(oven_add_test name)
     # Each executable is one process: Oven allows one active instance per
     # process, so tests inside a file run sequentially by design.
     catch_discover_tests(${name} TEST_PREFIX "${name}: "
-        PROPERTIES SKIP_RETURN_CODE 4
+        PROPERTIES SKIP_RETURN_CODE 4 ${lock}
                    ENVIRONMENT "OVEN_TEST_TMPDIR=${CMAKE_CURRENT_BINARY_DIR}")
 endfunction()
 
@@ -48,11 +52,18 @@ oven_add_test(oven_config_tests SOURCES config_tests.cpp LIBS ${_oven_config_lib
 target_compile_definitions(oven_config_tests PRIVATE ${_oven_config_defs})
 
 if(OVEN_WITH_LAZYORM)
+    oven_add_test(oven_coroutine_tests SOURCES coroutine_tests.cpp LIBS lazyorm::lazyorm)
+else()
+    oven_add_test(oven_coroutine_tests SOURCES coroutine_tests.cpp)
+endif()
+
+if(OVEN_WITH_LAZYORM)
     oven_add_test(oven_lazyorm_tests SOURCES lazyorm_tests.cpp LIBS lazyorm::lazyorm)
 endif()
 
 if(OVEN_WITH_REDIS)
-    oven_add_test(oven_redis_tests SOURCES redis_tests.cpp)
+    # The Redis tests share keys on one server: never run two at once.
+    oven_add_test(oven_redis_tests SOURCES redis_tests.cpp RESOURCE_LOCK redis)
 endif()
 
 # Oven's core, routing, configuration and Redis headers must stay usable

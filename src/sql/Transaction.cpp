@@ -61,7 +61,7 @@ void run(const std::shared_ptr<TransactionState> &state, Statement statement, Re
     auto runtime = state->runtime.lock();
     if (!runtime)
         throw Error(ErrorCode::InvalidContext, "the Oven runtime of this transaction is gone");
-    ExecutionEngine::validate(statement);
+    ExecutionEngine::validate(statement, state->database->dbms());
     // The transaction holds an admitted lease, so statements are allowed
     // even while the runtime drains (they are how the transaction finishes).
     auto operation = std::make_shared<SqlOperation>(

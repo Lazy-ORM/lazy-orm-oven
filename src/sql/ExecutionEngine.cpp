@@ -44,12 +44,12 @@ void SqlOperation::complete(LazyOrm::Result result) noexcept
     });
 }
 
-void ExecutionEngine::validate(const Statement &statement)
+void ExecutionEngine::validate(const Statement &statement, Dbms dbms)
 {
     if (statement.sql.empty())
         throw Error(ErrorCode::InvalidQuery,
                     "the statement is empty (LazyOrm produces empty SQL for invalid query compositions)");
-    checkBindable(statement.parameters);
+    checkBindable(statement.parameters, dbms);
 }
 
 void ExecutionEngine::execute(drogon::orm::DbClient &target,
@@ -64,11 +64,11 @@ void ExecutionEngine::execute(drogon::orm::DbClient &target,
         // upstream binder executes on destruction even after such a failure
         // and must still report to `operation` (first completion wins).
         auto binder = target << std::move(statement.sql);
-        binder >> [operation](const drogon::orm::Result &result) {
+        binder >> [operation, dbms](const drogon::orm::Result &result) {
             LazyOrm::Result converted;
             try
             {
-                converted = toLazyResult(result);
+                converted = toLazyResult(result, dbms);
             }
             catch (...)
             {

@@ -51,7 +51,7 @@ void Database::execute(Statement statement, ResultCallback callback) const
 {
     auto lease = oven::detail::ContextAccess::admit(mContext);
     auto database = detail::DatabaseManager::lookup(*lease.runtime()->topology(), mName);
-    detail::ExecutionEngine::validate(statement);
+    detail::ExecutionEngine::validate(statement, database->dbms());
 
     auto &client = database->client();
     const Dbms dbms = database->dbms();

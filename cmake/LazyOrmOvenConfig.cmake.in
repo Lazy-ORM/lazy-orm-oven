@@ -1,6 +1,26 @@
 @PACKAGE_INIT@
 
+# The installed LazyOrm Oven package. Built with OVEN_WITH_LAZYORM it forms one
+# unit with the lazyorm package installed next to it (the two static libraries
+# reference each other); find_package() of either one loads both:
+#
+#   find_package(lazyorm CONFIG REQUIRED)       # target lazyorm::lazyorm
+#   find_package(LazyOrmOven CONFIG REQUIRED)   # target LazyOrmOven::oven
+#
+# Targets: LazyOrmOven::oven, and LazyOrmOven::json / LazyOrmOven::yaml when the
+# configuration loaders were built.
+
 include(CMakeFindDependencyMacro)
+
+if(@OVEN_BUNDLED_VARIANT@)
+    find_dependency(lazyvariant CONFIG PATHS "${CMAKE_CURRENT_LIST_DIR}/../lazyvariant" NO_DEFAULT_PATH)
+else()
+    find_dependency(lazyvariant CONFIG)
+endif()
+
+# Trantor is Drogon's submodule, installed with it: use that copy rather than
+# whatever DrogonConfig's own search would find.
+find_dependency(Trantor CONFIG PATHS "${CMAKE_CURRENT_LIST_DIR}/../Trantor" NO_DEFAULT_PATH)
 
 # Drogon's FindFilesystem.cmake leaves CMAKE_CXX_STANDARD set to "" if the
 # consumer never defined it, which breaks generation.
@@ -13,21 +33,28 @@ if(_lazyorm_oven_no_standard)
     unset(_lazyorm_oven_no_standard)
 endif()
 
-if(NOT TARGET lazyvariant::lazyvariant)
-    find_dependency(lazyvariant CONFIG PATHS "${CMAKE_CURRENT_LIST_DIR}/../lazyvariant" NO_DEFAULT_PATH)
-endif()
-
-if(@OVEN_WITH_LAZYORM@ AND NOT TARGET lazyorm::lazyorm AND NOT _LAZYORM_FINDING_PACKAGE)
-    set(_LAZYORM_OVEN_FINDING_PACKAGE ON)
-    find_dependency(lazyorm CONFIG PATHS "${CMAKE_CURRENT_LIST_DIR}/../lazyorm" NO_DEFAULT_PATH)
-    unset(_LAZYORM_OVEN_FINDING_PACKAGE)
+if(@OVEN_HAS_YAML_LOADER@)
+    find_dependency(yaml-cpp CONFIG)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/LazyOrmOvenTargets.cmake")
-if(@OVEN_WITH_LAZYORM@ AND NOT TARGET lazyorm::lazyorm)
-    # Called from lazyormConfig.cmake before lazyormTargets.cmake is included.
-    set(LazyOrmOven_FOUND TRUE)
-    unset(LazyOrmOven_NOT_FOUND_MESSAGE)
+
+set(LazyOrmOven_json_FOUND @OVEN_HAS_JSON_LOADER@)
+set(LazyOrmOven_yaml_FOUND @OVEN_HAS_YAML_LOADER@)
+
+if(@OVEN_WITH_LAZYORM@)
+    # lazyorm's config finds this package in turn unless its targets already
+    # exist, and this one does the same, so either may be loaded first.
+    if(NOT TARGET lazyorm::lazyorm)
+        find_dependency(lazyorm CONFIG PATHS "${CMAKE_CURRENT_LIST_DIR}/../lazyorm" NO_DEFAULT_PATH)
+    endif()
+    # The half of the cycle that is left out of LazyOrmOvenTargets.cmake.
+    get_target_property(_lazyorm_oven_links LazyOrmOven::oven INTERFACE_LINK_LIBRARIES)
+    if(NOT "$<LINK_ONLY:lazyorm::lazyorm>" IN_LIST _lazyorm_oven_links)
+        set_property(TARGET LazyOrmOven::oven APPEND PROPERTY
+            INTERFACE_LINK_LIBRARIES "$<LINK_ONLY:lazyorm::lazyorm>")
+    endif()
+    unset(_lazyorm_oven_links)
 endif()
 
 check_required_components(LazyOrmOven)

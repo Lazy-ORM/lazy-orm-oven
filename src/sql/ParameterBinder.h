@@ -19,12 +19,14 @@ namespace sql {
 namespace detail {
 
 /// Throws Error(InvalidQuery) if a parameter has no SQL binding (e.g. an
-/// unexpanded DbVariant list). Call before creating an upstream binder:
+/// unexpanded DbVariant list) or cannot reach `dbms` unaltered (a string with
+/// NUL bytes on SQLite/PostgreSQL). Call before creating an upstream binder:
 /// the upstream binder executes its statement when destroyed.
-void checkBindable(const std::vector<LazyOrm::DbVariant> &parameters);
+void checkBindable(const std::vector<LazyOrm::DbVariant> &parameters, Dbms dbms);
 
 /// Binds one value without loss:
-///  - NULL (monostate) -> SQL NULL; strings and blobs byte-exact;
+///  - NULL (monostate) -> SQL NULL; strings and blobs byte-exact, an empty
+///    blob staying an empty blob;
 ///  - integers keep 64-bit range: native int64/uint64 for MariaDB, int64
 ///    for SQLite (uint64 above INT64_MAX as decimal text, SQLite has no
 ///    unsigned 64-bit storage);

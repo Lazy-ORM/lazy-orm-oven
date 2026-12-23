@@ -31,8 +31,21 @@ function(oven_add_lazyorm)
                 "The combined lazy-orm-cpp + lazy-orm-oven build requires static libraries "
                 "(the two projects reference each other).")
         endif()
-        set(LAZYORM_WITH_OVEN ON CACHE BOOL "Enable query execution through lazy-orm-oven" FORCE)
+        # A normal variable, not a cache entry: nothing stays behind when the
+        # build directory is reconfigured differently.
+        set(LAZYORM_WITH_OVEN ON)
         add_subdirectory("${OVEN_LAZYORM_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/lazy-orm-cpp")
+    endif()
+
+    if(OVEN_WITH_LAZYORM AND TARGET lazyorm)
+        # Added by the enclosing build, or by us just now.
+        get_target_property(links lazyorm LINK_LIBRARIES)
+        # The entry is wrapped in $<BUILD_INTERFACE:...>.
+        if(NOT links MATCHES "LazyOrmOven::oven")
+            message(FATAL_ERROR
+                "The `lazyorm` target was configured without the Oven integration. "
+                "Set LAZYORM_WITH_OVEN=ON before adding it, or set OVEN_WITH_LAZYORM=OFF.")
+        endif()
     endif()
 
     if(NOT TARGET lazyvariant::lazyvariant AND NOT TARGET lazyvariant)

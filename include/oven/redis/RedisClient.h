@@ -14,11 +14,7 @@
 #include <utility>
 #include <vector>
 
-#if OVEN_HAS_COROUTINES
-#include <coroutine>
-#include <exception>
-#include <optional>
-#endif
+#include <oven/Await.h>
 
 namespace oven {
 namespace redis {
@@ -152,7 +148,20 @@ class Subscriber
 };
 
 #if OVEN_HAS_COROUTINES
-class [[nodiscard]] CommandAwaiter
+namespace detail {
+struct CancelledReply
+{
+    void operator()(Reply &, std::exception_ptr &error) const
+    {
+        error = std::make_exception_ptr(Error(
+            ErrorCode::OperationAborted, "the co_await was cancelled; the command itself keeps running"));
+    }
+};
+}  // namespace detail
+
+/// Errors are thrown at the co_await expression. See <oven/Await.h> for the
+/// coroutine ownership and cancellation contract.
+class [[nodiscard]] CommandAwaiter : public oven::detail::AwaiterBase<Reply, detail::CancelledReply>
 {
   public:
     CommandAwaiter(Client client, Command command)
@@ -160,37 +169,25 @@ class [[nodiscard]] CommandAwaiter
     {
     }
 
-    bool await_ready() const noexcept
+    CommandAwaiter &&cancelWith(AwaitCancellation cancellation) &&
     {
-        return false;
+        setCancellation(std::move(cancellation));
+        return std::move(*this);
     }
 
-    void await_suspend(std::coroutine_handle<> handle)
+    bool await_suspend(std::coroutine_handle<> handle)
     {
-        mClient.execute(
-            std::move(mCommand),
-            [this, handle](Reply reply) {
-                mReply = std::move(reply);
-                handle.resume();
-            },
-            [this, handle](const Error &error) {
-                mError = std::make_exception_ptr(error);
-                handle.resume();
-            });
-    }
-
-    Reply await_resume()
-    {
-        if (mError)
-            std::rethrow_exception(mError);
-        return std::move(mReply);
+        return suspendOn(handle, [this](const std::shared_ptr<State> &state) {
+            mClient.execute(
+                std::move(mCommand),
+                [state](Reply reply) { state->complete(std::move(reply)); },
+                [state](const Error &error) { state->completeError(std::make_exception_ptr(error)); });
+        });
     }
 
   private:
     Client mClient;
     Command mCommand;
-    Reply mReply;
-    std::exception_ptr mError;
 };
 
 inline CommandAwaiter Client::executeCoro(Command command) const

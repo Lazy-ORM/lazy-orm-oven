@@ -8,16 +8,13 @@
 #include <oven/Error.h>
 #include <oven/Features.h>
 #include <oven/OvenContext.h>
+#include <oven/sql/ResultAwait.h>
 
 #include "Result.h"
 
 #include <functional>
 #include <memory>
 #include <utility>
-
-#if OVEN_HAS_COROUTINES
-#include <coroutine>
-#endif
 
 namespace LazyOrm {
 class AbstractLazy;
@@ -92,9 +89,14 @@ class QueryBinding
 
 #if OVEN_HAS_COROUTINES
 /// `LazyOrm::Result r = co_await query.run();`
-/// Submission errors are rethrown at the co_await expression.
+/// Submission errors are rethrown at the co_await expression; database errors
+/// arrive in the Result. See <oven/Await.h> for the coroutine ownership and
+/// cancellation contract.
+///
+/// The awaiter refers to the query object until it has submitted it, so await
+/// it directly; do not keep it beyond the query object's lifetime.
 template <class Query>
-class [[nodiscard]] QueryAwaiter
+class [[nodiscard]] QueryAwaiter : public detail::ResultAwaiterBase
 {
   public:
     QueryAwaiter(const QueryBinding &binding, const Query &query)
@@ -102,30 +104,24 @@ class [[nodiscard]] QueryAwaiter
     {
     }
 
-    bool await_ready() const noexcept
+    QueryAwaiter &&cancelWith(AwaitCancellation cancellation) &&
     {
-        return false;
+        setCancellation(std::move(cancellation));
+        return std::move(*this);
     }
 
-    void await_suspend(std::coroutine_handle<> handle)
+    bool await_suspend(std::coroutine_handle<> handle)
     {
-        // Nothing may touch *this after submit() returns: the coroutine can
-        // already be resumed on another thread.
-        mBinding.submit(mQuery, [this, handle](LazyOrm::Result result) {
-            mResult = std::move(result);
-            handle.resume();
+        return suspendOn(handle, [this](const std::shared_ptr<State> &state) {
+            mBinding.submit(mQuery, [state](LazyOrm::Result result) {
+                state->complete(std::move(result));
+            });
         });
-    }
-
-    LazyOrm::Result await_resume()
-    {
-        return std::move(mResult);
     }
 
   private:
     const QueryBinding &mBinding;
     const Query &mQuery;
-    LazyOrm::Result mResult;
 };
 #endif
 

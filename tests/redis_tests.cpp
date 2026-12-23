@@ -120,6 +120,32 @@ TEST_CASE("coroutine commands", "[redis][coroutine]")
     CHECK(outcome.get_future().get() == "co");
 }
 
+TEST_CASE("cancel a pending coroutine command", "[redis][coroutine][cancel]")
+{
+    Fixture f;
+    AwaitCancellation cancellation;
+    std::atomic<int> resumed{0};
+    std::promise<ErrorCode> outcome;
+    auto task = [&]() -> oven_test::Detached {
+        try
+        {
+            // Blocks server-side long enough to still be pending at cancel().
+            co_await f.client.executeCoro({"BLPOP", "oven:test:empty", "1"}).cancelWith(cancellation);
+            outcome.set_value(ErrorCode::Internal);
+        }
+        catch (const Error &e)
+        {
+            outcome.set_value(e.code());
+        }
+        ++resumed;
+    };
+    task();
+    CHECK(cancellation.cancel());
+    CHECK(outcome.get_future().get() == ErrorCode::OperationAborted);
+    REQUIRE(oven_test::waitUntil([&] { return f.oven.activeOperations() == 0; }));
+    CHECK(resumed == 1);
+}
+
 TEST_CASE("MULTI/EXEC transactions", "[redis][transaction]")
 {
     Fixture f;

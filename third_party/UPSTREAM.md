@@ -60,11 +60,19 @@ Keep these with any redistribution:
 
 Recorded instead of patched:
 
-- Oven does not use column type metadata (v1.9.14 adds some for MariaDB/MySQL);
-  non-NULL values are delivered as exact driver text/bytes.
-- SQLite `REAL` values are rendered with `std::to_string` (6 decimals).
-- SQLite TEXT parameters are bound NUL-terminated (embedded NUL bytes are cut;
-  use blob parameters for binary data).
+- Column type metadata exists only for MariaDB/MySQL, without the character
+  set: binary-collation text (including MariaDB JSON) looks like a blob.
+  PostgreSQL's type OID is private (`Field::as<std::string>()` reveals only
+  `bytea`); SQLite reports nothing.
+- SQLite `REAL` values are rendered with `std::to_string` (6 decimals), so
+  precision is lost before Oven sees the value.
+- SQLite and PostgreSQL text parameters are bound NUL-terminated; Oven rejects
+  strings containing NUL for them.
+- An empty `std::vector<char>` parameter can reach the driver as a null pointer
+  (SQL NULL); Oven binds empty blobs as a `RawParameter` instead.
+- Connection setup holds a `shared_ptr` to its client. `shutdown()` right after
+  clients are created can leave the last reference on a loop thread, which is
+  then detached and may still run while the process exits.
 - SQLite results report zero columns (and no column names) when they contain
   no rows.
 - Destroying a `DbClient`/`RedisClient` on one of its own event-loop threads
@@ -87,7 +95,7 @@ Then rebuild, run `ctest`, and update the table above.
 | | |
 |---|---|
 | lazy-orm-cpp | https://github.com/Lazy-ORM/lazy-orm-cpp at `third_party/lazy-orm-cpp` |
-| Pinned | `f81f05b4e9b134241f79c14617ff1b2f6e7cd9bf` |
+| Pinned | `c71708f4b101c35fb34d881a0ac404e89cbba91d` |
 | lazy-variant | lazy-orm-cpp's submodule `lazy-variant` (`4a9fca85aca9eb01adadf8e6ef0d33d189024854`) |
 | License | MIT, `lazy-orm-cpp/LICENSE` and `lazy-orm-cpp/lazy-variant/LICENSE` |
 | Local changes | none in Oven; see below |

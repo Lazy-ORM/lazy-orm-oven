@@ -7,6 +7,7 @@
 #include <oven/Error.h>
 #include <oven/Features.h>
 #include <oven/OvenContext.h>
+#include <oven/sql/ResultAwait.h>
 
 #include "DbVariant.h"
 #include "Result.h"
@@ -16,10 +17,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-
-#if OVEN_HAS_COROUTINES
-#include <coroutine>
-#endif
 
 namespace oven {
 
@@ -64,11 +61,39 @@ std::optional<ErrorCode> failureCode(const LazyOrm::Result &result);
 ///    QuerySuccess or QueryFailed (errorMessage() is "[<ErrorCode>] ..."; see
 ///    failureCode()). Rows, affectedRows() and insertId() describe success.
 ///
-/// Result values: SQL NULL is std::monostate; every other value is the
-/// exact text (or, for blobs/bytea, the exact bytes) delivered by the
-/// driver, stored as std::string. Use DbVariant's conversion functions
-/// (toLongLong(), toULongLong(), toLongDouble(), toBool(), toBlob()) for
-/// typed access; no lossy conversion happens inside Oven.
+/// Result values: SQL NULL is std::monostate. Other values are typed from the
+/// column metadata of the driver, never from their text:
+///
+///  | stored as    | MariaDB                        | PostgreSQL      | SQLite |
+///  |--------------|--------------------------------|-----------------|--------|
+///  | bool         | BIT(1)                         | -               | -      |
+///  | signed int   | TINYINT..BIGINT (also BOOLEAN) | -               | -      |
+///  | unsigned int | ... UNSIGNED                   | -               | -      |
+///  | float        | FLOAT                          | -               | -      |
+///  | double       | DOUBLE                         | -               | -      |
+///  | blob         | BINARY/BLOB, BIT(n), GEOMETRY  | bytea           | -      |
+///  | string       | everything else                | everything else | all    |
+///
+/// DECIMAL/NUMERIC, dates, times and JSON are strings holding the exact server
+/// text. Use DbVariant's toLongLong(), toBool(), toBlob(), ... for access that
+/// works with any of these representations. DbVariant::toString() formats
+/// float/double with six decimals; use toLongDouble() for the full value.
+///
+/// Driver limitations (upstream Drogon):
+///  - MariaDB reports no character set, so a text column with a binary
+///    collation (e.g. utf8mb4_bin, and therefore MariaDB's JSON type) is
+///    delivered as a blob with the same bytes. BOOLEAN is TINYINT(1) and
+///    cannot be told apart from it.
+///  - PostgreSQL exposes no column type except, indirectly, bytea. Numbers
+///    are exact server text (toLongLong() etc. work). A boolean is "t" or
+///    "f": compare the text, because toBool() is true for any non-empty
+///    string, "f" included.
+///  - SQLite reports no column types: every value is a string. REAL values
+///    are already cut to six decimals by the driver (1e-10 reads "0.000000");
+///    select CAST(x AS TEXT) or printf('%.17g', x) when that matters.
+///
+/// Parameters: strings containing NUL bytes are rejected (InvalidQuery) for
+/// SQLite and PostgreSQL, which would cut them; bind binary data as blobs.
 class Database
 {
   public:
@@ -109,7 +134,7 @@ class Database
 };
 
 #if OVEN_HAS_COROUTINES
-class [[nodiscard]] StatementAwaiter
+class [[nodiscard]] StatementAwaiter : public oven::detail::ResultAwaiterBase
 {
   public:
     StatementAwaiter(Database database, Statement statement)
@@ -117,31 +142,24 @@ class [[nodiscard]] StatementAwaiter
     {
     }
 
-    bool await_ready() const noexcept
+    StatementAwaiter &&cancelWith(AwaitCancellation cancellation) &&
     {
-        return false;
+        setCancellation(std::move(cancellation));
+        return std::move(*this);
     }
 
-    void await_suspend(std::coroutine_handle<> handle)
+    bool await_suspend(std::coroutine_handle<> handle)
     {
-        // Must not touch *this after execute() returns: the coroutine may
-        // already be resumed on another thread.
-        mDatabase.execute(std::move(mStatement),
-                          [this, handle](LazyOrm::Result result) {
-                              mResult = std::move(result);
-                              handle.resume();
-                          });
-    }
-
-    LazyOrm::Result await_resume()
-    {
-        return std::move(mResult);
+        return suspendOn(handle, [this](const std::shared_ptr<State> &state) {
+            mDatabase.execute(std::move(mStatement), [state](LazyOrm::Result result) {
+                state->complete(std::move(result));
+            });
+        });
     }
 
   private:
     Database mDatabase;
     Statement mStatement;
-    LazyOrm::Result mResult;
 };
 
 inline StatementAwaiter Database::executeCoro(Statement statement) const

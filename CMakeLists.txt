@@ -38,6 +38,9 @@ option(OVEN_BUILD_TESTS "Build lazy-orm-oven tests" ${OVEN_IS_TOP_LEVEL})
 # CMake only permits cyclic dependencies between static libraries.
 set(OVEN_LIBRARY_TYPE STATIC)
 
+# Before anything that uses CMAKE_INSTALL_*.
+include(GNUInstallDirs)
+
 include(cmake/OvenUpstream.cmake)
 include(cmake/OvenLazyOrm.cmake)
 
@@ -115,8 +118,12 @@ target_link_libraries(lazy-orm-oven
     PRIVATE
         Drogon::Drogon)
 
+# BUILD_INTERFACE: lazyorm is exported by its own package, which also links back
+# to this library. The installed usage requirement is added by
+# LazyOrmOvenConfig.cmake once both target files are loaded, so that neither
+# exported target file refers to the other.
 if(OVEN_WITH_LAZYORM)
-    target_link_libraries(lazy-orm-oven PRIVATE lazyorm::lazyorm)
+    target_link_libraries(lazy-orm-oven PRIVATE $<BUILD_INTERFACE:lazyorm::lazyorm>)
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -132,6 +139,7 @@ if(OVEN_WITH_JSON_CONFIG)
     # jsoncpp instead of resolving a second one.
     add_library(lazy-orm-oven-json ${OVEN_LIBRARY_TYPE} src/config/JsonConfig.cpp)
     add_library(LazyOrmOven::json ALIAS lazy-orm-oven-json)
+    set_target_properties(lazy-orm-oven-json PROPERTIES EXPORT_NAME json)
     target_include_directories(lazy-orm-oven-json PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(lazy-orm-oven-json PUBLIC lazy-orm-oven PRIVATE Drogon::Drogon)
     set_target_properties(lazy-orm-oven-json PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -142,6 +150,7 @@ if(OVEN_WITH_YAML_CONFIG)
     if(yaml-cpp_FOUND)
         add_library(lazy-orm-oven-yaml ${OVEN_LIBRARY_TYPE} src/config/YamlConfig.cpp)
         add_library(LazyOrmOven::yaml ALIAS lazy-orm-oven-yaml)
+        set_target_properties(lazy-orm-oven-yaml PROPERTIES EXPORT_NAME yaml)
         target_include_directories(lazy-orm-oven-yaml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         if(TARGET yaml-cpp::yaml-cpp)
             target_link_libraries(lazy-orm-oven-yaml PUBLIC lazy-orm-oven PRIVATE yaml-cpp::yaml-cpp)
@@ -160,27 +169,44 @@ message(STATUS "lazy-orm-oven: SQLite3=${OVEN_WITH_SQLITE3} PostgreSQL=${OVEN_WI
                "JSON=${OVEN_WITH_JSON_CONFIG} YAML=${OVEN_WITH_YAML_CONFIG}")
 
 # -----------------------------------------------------------------------------
-# Install (headers + library). The combined build exports lazyorm and Oven
-# together because their link interfaces reference each other.
+# Install (headers, libraries, package config)
 # -----------------------------------------------------------------------------
-include(GNUInstallDirs)
+set(OVEN_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/LazyOrmOven")
+set(OVEN_INSTALL_TARGETS lazy-orm-oven)
+set(OVEN_HAS_JSON_LOADER 0)
+set(OVEN_HAS_YAML_LOADER 0)
+if(TARGET lazy-orm-oven-json)
+    list(APPEND OVEN_INSTALL_TARGETS lazy-orm-oven-json)
+    set(OVEN_HAS_JSON_LOADER 1)
+endif()
+if(TARGET lazy-orm-oven-yaml)
+    list(APPEND OVEN_INSTALL_TARGETS lazy-orm-oven-yaml)
+    set(OVEN_HAS_YAML_LOADER 1)
+endif()
+# Whether lazy-variant is built (and so installed) here, or an installed one
+# was picked up by an enclosing build.
+get_target_property(_oven_variant_imported lazyvariant::lazyvariant IMPORTED)
+if(_oven_variant_imported)
+    set(OVEN_BUNDLED_VARIANT 0)
+else()
+    set(OVEN_BUNDLED_VARIANT 1)
+endif()
+
 install(DIRECTORY include/oven DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/oven/Features.h"
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/oven)
-install(TARGETS lazy-orm-oven EXPORT LazyOrmOvenTargets
+install(TARGETS ${OVEN_INSTALL_TARGETS} EXPORT LazyOrmOvenTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(EXPORT LazyOrmOvenTargets
     FILE LazyOrmOvenTargets.cmake
     NAMESPACE LazyOrmOven::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/LazyOrmOven)
-# Used by lazyorm's package config when it was built with LAZYORM_WITH_OVEN,
-# and by downstream consumers via find_package(LazyOrmOven).
+    DESTINATION ${OVEN_INSTALL_CMAKEDIR})
 include(CMakePackageConfigHelpers)
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LazyOrmOvenConfig.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/LazyOrmOvenConfig.cmake"
-    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/LazyOrmOven"
+    INSTALL_DESTINATION "${OVEN_INSTALL_CMAKEDIR}"
 )
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/LazyOrmOvenConfigVersion.cmake"
@@ -190,7 +216,7 @@ write_basic_package_version_file(
 install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/LazyOrmOvenConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/LazyOrmOvenConfigVersion.cmake"
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/LazyOrmOven)
+    DESTINATION ${OVEN_INSTALL_CMAKEDIR})
 
 if(OVEN_BUILD_TESTS)
     enable_testing()

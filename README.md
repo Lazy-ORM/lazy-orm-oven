@@ -55,6 +55,33 @@ Configuration can be loaded from JSON (`LazyOrmOven::json`,
   `"[<ErrorCode>] ..."` (`oven::sql::failureCode()` parses it). Redis failures
   go to the error callback.
 
+## Coroutines and cancellation
+
+A `std::coroutine_handle` owns nothing, so a coroutine suspended in an Oven
+`co_await` must not be destroyed while its operation can still complete. To
+give up on one, pass an `oven::AwaitCancellation`:
+
+```cpp
+oven::AwaitCancellation cancellation;
+LazyOrm::Result r = co_await query.run().cancelWith(cancellation);
+```
+
+- `cancel()` resumes the coroutine with `OperationAborted`.
+- `abandon()` returns `true` if the coroutine is suspended and will never be
+  resumed; only then is `destroy()` safe.
+- Neither stops the database operation: it keeps its connection, lease and
+  query-object slot until it finishes, and `shutdown()` waits for it.
+
+The full contract is in `include/oven/Await.h`. `executeCoro()` of SQL and
+Redis works the same way.
+
+## Result values
+
+SQL NULL is `std::monostate`. MariaDB values are typed from column metadata;
+PostgreSQL only distinguishes `bytea` (blob) and SQLite nothing, so their other
+values are exact text. The mapping and the driver limitations are documented in
+`include/oven/sql/Database.h`.
+
 ## Architecture
 
 ```
@@ -151,7 +178,11 @@ and coroutine) including joins and raw queries, SQL transactions
 (foundation), Redis commands (async/sync/coroutine), MULTI/EXEC and Pub/Sub.
 
 Not yet: `BULK_UPDATE` and `LazyTransaction` execution (multi-statement SQL is
-rejected with `InvalidQuery`), typed result values (Oven does not use upstream
-column types; values are exact text/bytes), Redis coroutine transactions.
+rejected with `InvalidQuery`), typed PostgreSQL/SQLite result values (upstream
+exposes no column types for them), Redis coroutine transactions.
 
-After `cmake --install`, consumers use `find_package(lazyorm CONFIG REQUIRED)`.
+After `cmake --install`, consumers use `find_package(lazyorm CONFIG REQUIRED)`
+or `find_package(LazyOrmOven CONFIG REQUIRED)`; with LazyOrm integration either
+one loads both packages, which must share an install prefix. Link
+`lazyorm::lazyorm` to use LazyOrm's headers, `LazyOrmOven::oven` for Oven's, and
+`LazyOrmOven::json` / `LazyOrmOven::yaml` for the loaders.

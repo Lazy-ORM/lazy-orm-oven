@@ -45,7 +45,7 @@ class ExecutionEngine
   public:
     /// Synchronous pre-flight checks. Throws Error(InvalidQuery). Must be
     /// called before an operation is created.
-    static void validate(const Statement &statement);
+    static void validate(const Statement &statement, Dbms dbms);
 
     /// Submits `statement` to `target` (a DbClient or an upstream
     /// transaction). Never throws: every failure after this point is
