@@ -87,7 +87,7 @@ Then rebuild, run `ctest`, and update the table above.
 | | |
 |---|---|
 | lazy-orm-cpp | https://github.com/Lazy-ORM/lazy-orm-cpp at `third_party/lazy-orm-cpp` |
-| Pinned | `7e7cde9c9648fc1d31eb71b72e0028988bc6c212` |
+| Pinned | `f81f05b4e9b134241f79c14617ff1b2f6e7cd9bf` |
 | lazy-variant | lazy-orm-cpp's submodule `lazy-variant` (`4a9fca85aca9eb01adadf8e6ef0d33d189024854`) |
 | License | MIT, `lazy-orm-cpp/LICENSE` and `lazy-orm-cpp/lazy-variant/LICENSE` |
 | Local changes | none in Oven; see below |
