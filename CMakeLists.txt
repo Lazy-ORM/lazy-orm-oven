@@ -1,170 +1,186 @@
-cmake_minimum_required(VERSION 3.5)
-project(lazy-orm-oven VERSION 0.0.1 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.20)
+project(lazy-orm-oven VERSION 0.1.0 LANGUAGES CXX)
 
-add_definitions(-Dappversion="${CMAKE_PROJECT_VERSION}")
+# Guard against the lazy-orm-cpp <-> lazy-orm-oven circular inclusion: when
+# lazy-orm-cpp is configured from here it must not add this project again.
+set(LAZY_ORM_OVEN_CONFIGURING ON)
 
-include(CheckIncludeFileCXX)
+set(OVEN_IS_TOP_LEVEL OFF)
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(OVEN_IS_TOP_LEVEL ON)
+endif()
 
-check_include_file_cxx(any HAS_ANY)
-check_include_file_cxx(string_view HAS_STRING_VIEW)
-check_include_file_cxx(coroutine HAS_COROUTINE)
-
-if (NOT "${CMAKE_CXX_STANDARD}" STREQUAL "")
-    # User defined
-elseif (HAS_ANY AND HAS_STRING_VIEW AND HAS_COROUTINE)
+# lazy-variant's public headers (Result.h) use C++20 concepts, so every
+# translation unit that sees the public result type is C++20. Oven's core,
+# routing, configuration and Redis headers stay C++17-compatible.
+if(NOT CMAKE_CXX_STANDARD)
     set(CMAKE_CXX_STANDARD 20)
-elseif (HAS_ANY AND HAS_STRING_VIEW)
-    set(CMAKE_CXX_STANDARD 17)
-else ()
-    set(CMAKE_CXX_STANDARD 14)
-endif ()
-
+endif()
+if(CMAKE_CXX_STANDARD LESS 20)
+    message(FATAL_ERROR "lazy-orm-oven requires C++20 (lazy-variant's public headers use C++20 concepts)")
+endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # -----------------------------------------------------------------------------
-# Build options
+# Options
 # -----------------------------------------------------------------------------
-option(LAZY_ORM_OVEN_BUILD_TESTS "Build tests" ON)
-option(LAZY_ORM_OVEN_USE_MARIADB "Build MariaDB driver" ON)
-option(LAZY_ORM_OVEN_USE_POSTGRES "Build PostgreSQL driver" ON)
-option(LAZY_ORM_OVEN_USE_SQLITE3 "Build SQLite3 driver" ON)
+option(OVEN_WITH_SQLITE3 "Build the SQLite3 driver (Drogon ORM)" ON)
+option(OVEN_WITH_POSTGRESQL "Build the PostgreSQL driver (Drogon ORM)" ON)
+option(OVEN_WITH_MARIADB "Build the MariaDB/MySQL driver (Drogon ORM)" ON)
+option(OVEN_WITH_REDIS "Build the Redis module (Drogon NoSQL)" ON)
+option(OVEN_WITH_LAZYORM "Build the direct lazy-orm-cpp integration" ON)
+option(OVEN_WITH_JSON_CONFIG "Build the JSON configuration loader (jsoncpp)" ON)
+option(OVEN_WITH_YAML_CONFIG "Build the YAML configuration loader (yaml-cpp)" ON)
+option(OVEN_BUILD_TESTS "Build lazy-orm-oven tests" ${OVEN_IS_TOP_LEVEL})
+
+# Static on purpose: lazy-orm-cpp and lazy-orm-oven reference each other, and
+# CMake only permits cyclic dependencies between static libraries.
+set(OVEN_LIBRARY_TYPE STATIC)
+
+include(cmake/OvenUpstream.cmake)
+include(cmake/OvenLazyOrm.cmake)
 
 # -----------------------------------------------------------------------------
-# CMake modules
+# Generated feature header (public)
 # -----------------------------------------------------------------------------
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake_modules")
+foreach(feature SQLITE3 POSTGRESQL MARIADB REDIS LAZYORM)
+    if(OVEN_WITH_${feature})
+        set(OVEN_HAS_${feature} 1)
+    else()
+        set(OVEN_HAS_${feature} 0)
+    endif()
+endforeach()
+configure_file(cmake/Features.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/oven/Features.h" @ONLY)
 
 # -----------------------------------------------------------------------------
-# Dependencies
+# Core library
 # -----------------------------------------------------------------------------
-
-add_subdirectory(lazy-variant)
-
-include_directories(
-    lazy-variant/include
-    include/
+set(OVEN_SOURCES
+    src/core/Error.cpp
+    src/core/Dbms.cpp
+    src/core/AdmissionGate.cpp
+    src/core/CallbackScope.cpp
+    src/core/Graveyard.cpp
+    src/core/RuntimeState.cpp
+    src/core/Oven.cpp
+    src/core/OvenContext.cpp
+    src/config/Config.cpp
+    src/routing/DatabaseRouter.cpp
+    src/sql/SqlDatabase.cpp
+    src/sql/DatabaseManager.cpp
+    src/sql/ParameterBinder.cpp
+    src/sql/ResultAdapter.cpp
+    src/sql/ExecutionEngine.cpp
+    src/sql/Database.cpp
+    src/sql/Transaction.cpp
 )
 
-find_package(Trantor CONFIG REQUIRED)
-
-if (LAZY_ORM_OVEN_USE_MARIADB)
-    find_package(MariaDB REQUIRED)
-endif ()
-
-if (LAZY_ORM_OVEN_USE_POSTGRES)
-    find_package(pg REQUIRED)
-endif ()
-
-if (LAZY_ORM_OVEN_USE_SQLITE3)
-    find_package(SQLite3 REQUIRED)
-endif ()
-
-# -----------------------------------------------------------------------------
-# Sources
-# -----------------------------------------------------------------------------
-set(LAZY_ORM_OVEN_PUBLIC_HEADERS
-    lib/include/IDbConnection.h
-    lib/include/SqlTask.h
-    lib/include/WorkerContext.h
-    lib/include/DbExecutor.h
-    lib/include/DbConfigs.h
-)
-
-set(LAZY_ORM_OVEN_SOURCES
-    lib/src/IDbConnection.cpp
-    lib/src/SqlTask.cpp
-    lib/src/WorkerContext.cpp
-    lib/src/DbExecutor.cpp
-)
-
-set(LAZY_ORM_OVEN_LIBRARY_DEPS
-    Trantor::Trantor
-    lazyvariant
-)
-
-if (LAZY_ORM_OVEN_USE_MARIADB)
-    list(APPEND LAZY_ORM_OVEN_PUBLIC_HEADERS
-        lib/include/MariadbConnection.h
+if(OVEN_WITH_REDIS)
+    list(APPEND OVEN_SOURCES
+        src/redis/Reply.cpp
+        src/redis/RedisInstance.cpp
+        src/redis/RedisManager.cpp
+        src/redis/RedisClient.cpp
     )
+endif()
 
-    list(APPEND LAZY_ORM_OVEN_SOURCES
-        lib/src/MariadbConnection.cpp
+if(OVEN_WITH_LAZYORM)
+    list(APPEND OVEN_SOURCES
+        src/lazy/LazyQueryInspector.cpp
+        src/lazy/QueryBinding.cpp
     )
+endif()
 
-    list(APPEND LAZY_ORM_OVEN_LIBRARY_DEPS
-        MariaDB_lib
-    )
+add_library(lazy-orm-oven ${OVEN_LIBRARY_TYPE} ${OVEN_SOURCES})
+add_library(LazyOrmOven::oven ALIAS lazy-orm-oven)
 
-    add_definitions(-DLAZY_ORM_OVEN_USE_MARIADB)
-endif ()
-
-if (LAZY_ORM_OVEN_USE_POSTGRES)
-    list(APPEND LAZY_ORM_OVEN_PUBLIC_HEADERS
-        lib/include/PostgresConnection.h
-    )
-
-    list(APPEND LAZY_ORM_OVEN_SOURCES
-        lib/src/PostgresConnection.cpp
-    )
-
-    list(APPEND LAZY_ORM_OVEN_LIBRARY_DEPS
-        pg_lib
-    )
-
-    add_definitions(-DLAZY_ORM_OVEN_USE_POSTGRES)
-endif ()
-
-if (LAZY_ORM_OVEN_USE_SQLITE3)
-    list(APPEND LAZY_ORM_OVEN_PUBLIC_HEADERS
-        lib/include/SqliteConnection.h
-    )
-
-    list(APPEND LAZY_ORM_OVEN_SOURCES
-        lib/src/SqliteConnection.cpp
-    )
-
-    list(APPEND LAZY_ORM_OVEN_LIBRARY_DEPS
-        SQLite3_lib
-    )
-
-    add_definitions(-DLAZY_ORM_OVEN_USE_SQLITE3)
-endif ()
-
-add_library(${PROJECT_NAME} STATIC
-    ${LAZY_ORM_OVEN_PUBLIC_HEADERS}
-    ${LAZY_ORM_OVEN_SOURCES}
-)
-
-target_include_directories(${PROJECT_NAME}
+target_include_directories(lazy-orm-oven
     PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/lib/include>
-        $<INSTALL_INTERFACE:include>
-)
-
-target_link_libraries(${PROJECT_NAME}
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
-        ${LAZY_ORM_OVEN_LIBRARY_DEPS}
-)
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
-add_definitions(-DTRANTOR_VERSION="${Trantor_VERSION}")
+target_compile_features(lazy-orm-oven PUBLIC cxx_std_20)
+set_target_properties(lazy-orm-oven PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-if (CMAKE_CXX_STANDARD LESS 17)
-    message(FATAL_ERROR "c++17 or higher is required")
-elseif (CMAKE_CXX_STANDARD LESS 20)
-    add_definitions(-Dcppv="c++17")
-    message(STATUS "use c++17")
-else ()
-    add_definitions(-Dcppv="c++20")
-    message(STATUS "use c++20")
-endif ()
+# lazy-variant's Result is the public result type. Upstream (Drogon, Trantor)
+# and lazy-orm-cpp are implementation details: PRIVATE. Trantor is reached
+# through Drogon's own (public) dependency on it, never named here.
+target_link_libraries(lazy-orm-oven
+    PUBLIC
+        lazyvariant::lazyvariant
+    PRIVATE
+        Drogon::Drogon)
 
-message(STATUS "lazy-orm-oven MariaDB driver: ${LAZY_ORM_OVEN_USE_MARIADB}")
-message(STATUS "lazy-orm-oven PostgreSQL driver: ${LAZY_ORM_OVEN_USE_POSTGRES}")
-message(STATUS "lazy-orm-oven SQLite3 driver: ${LAZY_ORM_OVEN_USE_SQLITE3}")
+if(OVEN_WITH_LAZYORM)
+    target_link_libraries(lazy-orm-oven PRIVATE lazyorm::lazyorm)
+endif()
 
-# aux_source_directory(plugins PLUGIN_SRC)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(lazy-orm-oven PRIVATE -Wall -Wextra)
+endif()
 
-if (LAZY_ORM_OVEN_BUILD_TESTS)
-    add_subdirectory(test)
-endif (LAZY_ORM_OVEN_BUILD_TESTS)
+# -----------------------------------------------------------------------------
+# Optional configuration loaders (the core never depends on JSON or YAML)
+# -----------------------------------------------------------------------------
+if(OVEN_WITH_JSON_CONFIG)
+    # jsoncpp is already a hard dependency of Drogon, which resolves it
+    # (directory-scoped Jsoncpp_lib) and links it publicly. Use exactly that
+    # jsoncpp instead of resolving a second one.
+    add_library(lazy-orm-oven-json ${OVEN_LIBRARY_TYPE} src/config/JsonConfig.cpp)
+    add_library(LazyOrmOven::json ALIAS lazy-orm-oven-json)
+    target_include_directories(lazy-orm-oven-json PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(lazy-orm-oven-json PUBLIC lazy-orm-oven PRIVATE Drogon::Drogon)
+    set_target_properties(lazy-orm-oven-json PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
+if(OVEN_WITH_YAML_CONFIG)
+    find_package(yaml-cpp CONFIG QUIET)
+    if(yaml-cpp_FOUND)
+        add_library(lazy-orm-oven-yaml ${OVEN_LIBRARY_TYPE} src/config/YamlConfig.cpp)
+        add_library(LazyOrmOven::yaml ALIAS lazy-orm-oven-yaml)
+        target_include_directories(lazy-orm-oven-yaml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        if(TARGET yaml-cpp::yaml-cpp)
+            target_link_libraries(lazy-orm-oven-yaml PUBLIC lazy-orm-oven PRIVATE yaml-cpp::yaml-cpp)
+        else()
+            target_link_libraries(lazy-orm-oven-yaml PUBLIC lazy-orm-oven PRIVATE yaml-cpp)
+        endif()
+        set_target_properties(lazy-orm-oven-yaml PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    else()
+        message(STATUS "lazy-orm-oven: yaml-cpp not found, YAML configuration loader disabled")
+        set(OVEN_WITH_YAML_CONFIG OFF)
+    endif()
+endif()
+
+message(STATUS "lazy-orm-oven: SQLite3=${OVEN_WITH_SQLITE3} PostgreSQL=${OVEN_WITH_POSTGRESQL} "
+               "MariaDB=${OVEN_WITH_MARIADB} Redis=${OVEN_WITH_REDIS} LazyOrm=${OVEN_WITH_LAZYORM} "
+               "JSON=${OVEN_WITH_JSON_CONFIG} YAML=${OVEN_WITH_YAML_CONFIG}")
+
+# -----------------------------------------------------------------------------
+# Install (headers + library). The combined build exports lazyorm and Oven
+# together because their link interfaces reference each other.
+# -----------------------------------------------------------------------------
+include(GNUInstallDirs)
+install(DIRECTORY include/oven DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/oven/Features.h"
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/oven)
+install(TARGETS lazy-orm-oven EXPORT LazyOrmOvenTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(EXPORT LazyOrmOvenTargets
+    FILE LazyOrmOvenTargets.cmake
+    NAMESPACE LazyOrmOven::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/LazyOrmOven)
+# Used by lazyorm's package config when it was built with LAZYORM_WITH_OVEN.
+install(FILES cmake/LazyOrmOvenConfig.cmake
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/LazyOrmOven)
+
+if(OVEN_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+set(LAZY_ORM_OVEN_CONFIGURING OFF)
