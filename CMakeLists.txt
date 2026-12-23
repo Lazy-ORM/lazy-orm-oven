@@ -104,7 +104,7 @@ target_include_directories(lazy-orm-oven
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 target_compile_features(lazy-orm-oven PUBLIC cxx_std_20)
-set_target_properties(lazy-orm-oven PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(lazy-orm-oven PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME oven)
 
 # lazy-variant's Result is the public result type. Upstream (Drogon, Trantor)
 # and lazy-orm-cpp are implementation details: PRIVATE. Trantor is reached
@@ -174,8 +174,22 @@ install(EXPORT LazyOrmOvenTargets
     FILE LazyOrmOvenTargets.cmake
     NAMESPACE LazyOrmOven::
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/LazyOrmOven)
-# Used by lazyorm's package config when it was built with LAZYORM_WITH_OVEN.
-install(FILES cmake/LazyOrmOvenConfig.cmake
+# Used by lazyorm's package config when it was built with LAZYORM_WITH_OVEN,
+# and by downstream consumers via find_package(LazyOrmOven).
+include(CMakePackageConfigHelpers)
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LazyOrmOvenConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/LazyOrmOvenConfig.cmake"
+    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/LazyOrmOven"
+)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/LazyOrmOvenConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/LazyOrmOvenConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/LazyOrmOvenConfigVersion.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/LazyOrmOven)
 
 if(OVEN_BUILD_TESTS)

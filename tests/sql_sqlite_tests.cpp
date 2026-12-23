@@ -10,6 +10,7 @@
 #include "ResultRow.h"
 #include "support/TestSupport.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
@@ -236,4 +237,39 @@ TEST_CASE("shutdown waits for an open transaction", "[sql][sqlite][transaction][
     tx.commit([&](bool ok) { committed.set_value(ok); });
     CHECK(committed.get_future().get());
     CHECK(f.oven.shutdown() == ShutdownStatus::Completed);
+}
+
+TEST_CASE("result types are preserved across SQLite queries", "[sql][sqlite][types]")
+{
+    Fixture f;
+    f.db.executeSync({"CREATE TABLE typed (i INTEGER, r REAL, s TEXT, b BLOB, n TEXT)", {}});
+
+    const LazyOrm::BlobType expectedBlob{
+        LazyOrm::ByteType{0x00}, LazyOrm::ByteType{0x01}, LazyOrm::ByteType{0x00},
+        LazyOrm::ByteType{0x7f}, LazyOrm::ByteType{0xff}};
+    const long long bigInt = 9223372036854775000LL;
+    const double pi = 3.141592653589793;
+
+    f.db.executeSync({"INSERT INTO typed (i, r, s, b, n) VALUES (?, ?, ?, ?, ?)",
+                      {bigInt, pi, std::string(""), expectedBlob, LazyOrm::DbVariant{}}});
+
+    auto rows = f.db.executeSync({"SELECT i, r, s, b, n FROM typed", {}});
+    REQUIRE(rows.size() == 1);
+    const auto &row = rows[0];
+
+    // Drogon's Sqlite3ResultImpl does not populate SqlType metadata (returns SqlType::Unknown),
+    // so non-NULL SQLite fields are preserved as std::string while NULL is std::monostate.
+    REQUIRE(std::holds_alternative<std::string>(row["i"]));
+    CHECK(std::get<std::string>(row["i"]) == std::to_string(bigInt));
+
+    REQUIRE(std::holds_alternative<std::string>(row["r"]));
+    CHECK(std::stod(std::get<std::string>(row["r"])) == Catch::Approx(pi));
+
+    REQUIRE(std::holds_alternative<std::string>(row["s"]));
+    CHECK(std::get<std::string>(row["s"]).empty());
+
+    REQUIRE(std::holds_alternative<std::string>(row["b"]));
+    CHECK(std::get<std::string>(row["b"]).size() == expectedBlob.size());
+
+    CHECK(std::holds_alternative<std::monostate>(row["n"]));
 }

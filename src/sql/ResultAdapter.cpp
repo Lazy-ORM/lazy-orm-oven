@@ -15,6 +15,53 @@ namespace oven {
 namespace sql {
 namespace detail {
 
+namespace {
+
+LazyOrm::DbVariant fieldToVariant(const drogon::orm::Field &field)
+{
+    if (field.isNull())
+        return LazyOrm::DbVariant{};
+
+    using drogon::orm::SqlType;
+    switch (field.sqlType())
+    {
+        case SqlType::Bool:
+            return LazyOrm::DbVariant{field.as<bool>()};
+        case SqlType::Int:
+            if (field.isUnsigned())
+                return LazyOrm::DbVariant{field.as<unsigned long long>()};
+            return LazyOrm::DbVariant{field.as<long long>()};
+        case SqlType::Float:
+            return LazyOrm::DbVariant{field.as<float>()};
+        case SqlType::Double:
+            return LazyOrm::DbVariant{field.as<double>()};
+        case SqlType::Binary:
+        {
+            const auto bytes = field.as<std::vector<char>>();
+            LazyOrm::BlobType blob;
+            blob.reserve(bytes.size());
+            for (char ch : bytes)
+                blob.push_back(static_cast<LazyOrm::ByteType>(static_cast<unsigned char>(ch)));
+            return LazyOrm::DbVariant{std::move(blob)};
+        }
+        case SqlType::Bit:
+        case SqlType::Decimal:
+        case SqlType::String:
+        case SqlType::Json:
+        case SqlType::Date:
+        case SqlType::Time:
+        case SqlType::Year:
+        case SqlType::DateTime:
+        case SqlType::Timestamp:
+        case SqlType::Geometry:
+        case SqlType::Unknown:
+            return LazyOrm::DbVariant{field.as<std::string>()};
+    }
+    return LazyOrm::DbVariant{field.as<std::string>()};
+}
+
+}  // namespace
+
 LazyOrm::Result toLazyResult(const drogon::orm::Result &result)
 {
     LazyOrm::Result out;
@@ -33,13 +80,7 @@ LazyOrm::Result toLazyResult(const drogon::orm::Result &result)
         converted.setColumnNamesPtr(names);
         converted.reserve(columns);
         for (drogon::orm::Result::RowSizeType c = 0; c < columns; ++c)
-        {
-            const auto field = row[c];
-            if (field.isNull())
-                converted.emplace(static_cast<uint>(c), LazyOrm::DbVariant{});
-            else
-                converted.emplace(static_cast<uint>(c), LazyOrm::DbVariant{field.as<std::string>()});
-        }
+            converted.emplace(static_cast<uint>(c), fieldToVariant(row[c]));
         out.push_back(std::move(converted));
     }
 
