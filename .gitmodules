@@ -1,3 +1,6 @@
-[submodule "lazy-variant"]
-	path = lazy-variant
-	url = https://github.com/mmjvox/lazy-variant
+[submodule "third_party/drogon"]
+	path = third_party/drogon
+	url = https://github.com/drogonframework/drogon
+[submodule "third_party/lazy-orm-cpp"]
+	path = third_party/lazy-orm-cpp
+	url = https://github.com/Lazy-ORM/lazy-orm-cpp
